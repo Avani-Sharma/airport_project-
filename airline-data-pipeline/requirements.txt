@@ -1,0 +1,5 @@
+# Notebooks run on Databricks (PySpark is pre-installed there).
+# These are only needed for local helper scripts.
+pyspark>=3.5
+pandas>=2.0
+matplotlib>=3.7

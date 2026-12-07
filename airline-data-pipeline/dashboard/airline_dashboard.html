@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Airline Performance Dashboard</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--tx:#1b1f24;--mu:#6b7280;--bd:#e3e6ea;--ac:#2563eb;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1318;--card:#171c23;--tx:#e8eaed;--mu:#9aa3af;--bd:#262d36;--ac:#60a5fa;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0f1318;--card:#171c23;--tx:#e8eaed;--mu:#9aa3af;--bd:#262d36;--ac:#60a5fa;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--tx);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:16px;max-width:1200px;margin-inline:auto}
+h1{font-size:20px;margin:0 0 4px}
+.sub{color:var(--mu);font-size:13px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:14px 0}
+.bar label{font-size:12px;background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:6px 10px;cursor:pointer}
+.bar input[type=file]{display:none}
+select{background:var(--card);color:var(--tx);border:1px solid var(--bd);border-radius:8px;padding:6px 10px}
+.tag{font-size:12px;color:var(--mu)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.k,.c{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:14px}
+.k b{display:block;font-size:24px;margin-top:4px}
+.k span{font-size:12px;color:var(--mu)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,480px),1fr));gap:10px;margin-top:10px}
+.c h3{font-size:14px;margin:0 0 8px}
+.c div{position:relative;height:280px}
+</style>
+</head>
+<body>
+<h1>Airline Performance Dashboard</h1>
+<div class="sub">Source: Snowflake AIRLINE.GOLD tables</div>
+<div class="bar">
+  <label>airline_monthly_detail.csv<input type="file" accept=".csv" data-k="A"></label>
+  <label>airport_monthly_details.csv<input type="file" accept=".csv" data-k="P"></label>
+  <label>delay_cause.csv<input type="file" accept=".csv" data-k="D"></label>
+  <select id="yr"></select>
+  <span class="tag" id="src"></span>
+</div>
+<div class="kpis" id="kpis"></div>
+<div class="grid">
+  <div class="c"><h3>Monthly on-time % and cancelled %</h3><div><canvas id="c1"></canvas></div></div>
+  <div class="c"><h3>On-time % by airline</h3><div><canvas id="c2"></canvas></div></div>
+  <div class="c"><h3>Top 10 origin airports by flights</h3><div><canvas id="c3"></canvas></div></div>
+  <div class="c"><h3>Delay minutes by cause</h3><div><canvas id="c4"></canvas></div></div>
+</div>
+<script>
+var S={A:[],P:[],D:[]},demo=true,charts={};
+var n=function(v){return +v||0};
+var sum=function(r,k){return r.reduce(function(a,x){return a+n(x[k])},0)};
+function norm(rows){return rows.map(function(r){var o={};for(var k in r)o[k.trim().toUpperCase()]=r[k];return o})}
+function makeDemo(){
+  var al=["AA","DL","UA","WN","B6","AS"],ap=["ATL","DFW","DEN","ORD","LAX","JFK","SFO","SEA","LAS","MCO"],i,m,A=[],P=[],D=[],s=7;
+  function rnd(){s=(s*9301+49297)%233280;return s/233280}
+  for(m=1;m<=12;m++){
+    al.forEach(function(a){var t=Math.round(9000+rnd()*6000),c=Math.round(t*(0.01+rnd()*0.03)),d=Math.round((t-c)*(0.15+rnd()*0.15));
+      A.push({YEAR:2023,MONTH:m,REPORTING_AIRLINE:a,TOTAL_FLIGHTS:t,TOTAL_CANCELLED:c,TOTAL_DIVERTED:Math.round(t*0.003),DELAYED_NON_CANCELLED:d,ON_TIME_FLIGHTS:t-c-d})});
+    ap.forEach(function(o){var t=Math.round(3000+rnd()*7000),c=Math.round(t*0.02);
+      P.push({YEAR:2023,MONTH:m,ORIGIN:o,TOTAL_FLIGHTS:t,TOTAL_CANCELLED:c});
+      D.push({YEAR:2023,MONTH:m,ORIGIN:o,CARRIER_DELAY_MINUTES:Math.round(t*(3+rnd()*2)),WEATHER_DELAY_MINUTES:Math.round(t*(0.5+rnd())),NAS_DELAY_MINUTES:Math.round(t*(2+rnd()*2)),SECURITY_DELAY_MINUTES:Math.round(t*0.05),LATE_AIRCRAFT_DELAY_MINUTES:Math.round(t*(4+rnd()*3))})});
+  }
+  S={A:A,P:P,D:D};
+}
+function years(){var y={};["A","P","D"].forEach(function(k){S[k].forEach(function(r){if(r.YEAR!=null)y[r.YEAR]=1})});return Object.keys(y).sort()}
+function setYears(){var sel=document.getElementById("yr"),cur=sel.value;sel.innerHTML='<option value="">All years</option>'+years().map(function(y){return'<option>'+y+'</option>'}).join("");if(years().indexOf(cur)>-1)sel.value=cur}
+function f(k){var y=document.getElementById("yr").value;return y?S[k].filter(function(r){return String(r.YEAR)===y}):S[k]}
+function group(rows,key,fn){var g={};rows.forEach(function(r){(g[r[key]]=g[r[key]]||[]).push(r)});return Object.keys(g).map(function(k){return[k,fn(g[k])]})}
+function ontime(r){var t=sum(r,"TOTAL_FLIGHTS")-sum(r,"TOTAL_CANCELLED");return t?sum(r,"ON_TIME_FLIGHTS")/t*100:0}
+function canc(r){var t=sum(r,"TOTAL_FLIGHTS");return t?sum(r,"TOTAL_CANCELLED")/t*100:0}
+function mk(id,cfg){if(charts[id])charts[id].destroy();charts[id]=new Chart(document.getElementById(id),cfg)}
+var opt={responsive:true,maintainAspectRatio:false};
+function render(){
+  var A=f("A"),P=f("P"),D=f("D");
+  document.getElementById("src").textContent=demo?"Demo data - upload your gold CSVs":"Your uploaded data";
+  var tf=sum(A,"TOTAL_FLIGHTS");
+  var k=[["Total flights",tf.toLocaleString()],["On-time %",ontime(A).toFixed(1)+"%"],["Cancelled %",canc(A).toFixed(2)+"%"],["Diverted flights",sum(A,"TOTAL_DIVERTED").toLocaleString()],["Delayed (arrival)",sum(A,"DELAYED_NON_CANCELLED").toLocaleString()]];
+  document.getElementById("kpis").innerHTML=k.map(function(x){return'<div class="k"><span>'+x[0]+'</span><b>'+x[1]+'</b></div>'}).join("");
+  var mo=group(A,"MONTH",function(r){return[ontime(r),canc(r)]}).sort(function(a,b){return a[0]-b[0]});
+  mk("c1",{type:"line",data:{labels:mo.map(function(x){return x[0]}),datasets:[{label:"On-time %",data:mo.map(function(x){return x[1][0]}),borderColor:"#2563eb",tension:.3},{label:"Cancelled %",data:mo.map(function(x){return x[1][1]}),borderColor:"#ef4444",tension:.3}]},options:opt});
+  var al=group(A,"REPORTING_AIRLINE",ontime).sort(function(a,b){return b[1]-a[1]});
+  mk("c2",{type:"bar",data:{labels:al.map(function(x){return x[0]}),datasets:[{label:"On-time %",data:al.map(function(x){return x[1]}),backgroundColor:"#10b981"}]},options:opt});
+  var ap=group(P,"ORIGIN",function(r){return sum(r,"TOTAL_FLIGHTS")}).sort(function(a,b){return b[1]-a[1]}).slice(0,10);
+  mk("c3",{type:"bar",data:{labels:ap.map(function(x){return x[0]}),datasets:[{label:"Flights",data:ap.map(function(x){return x[1]}),backgroundColor:"#6366f1"}]},options:Object.assign({indexAxis:"y"},opt)});
+  var ck=["CARRIER","WEATHER","NAS","SECURITY","LATE_AIRCRAFT"];
+  mk("c4",{type:"doughnut",data:{labels:["Carrier","Weather","NAS","Security","Late aircraft"],datasets:[{data:ck.map(function(c){return sum(D,c+"_DELAY_MINUTES")}),backgroundColor:["#3b82f6","#06b6d4","#f59e0b","#ef4444","#8b5cf6"]}]},options:opt});
+}
+document.querySelectorAll("input[type=file]").forEach(function(inp){
+  inp.addEventListener("change",function(){
+    var file=inp.files[0],key=inp.dataset.k;if(!file)return;
+    Papa.parse(file,{header:true,skipEmptyLines:true,complete:function(res){
+      if(demo){S={A:[],P:[],D:[]};demo=false}
+      S[key]=norm(res.data);setYears();render();
+    }});
+  });
+});
+document.getElementById("yr").addEventListener("change",render);
+makeDemo();setYears();render();
+</script>
+</body>
+</html>
